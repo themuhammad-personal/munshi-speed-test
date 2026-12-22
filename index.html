@@ -357,11 +357,20 @@ if (typeof document !== 'undefined') {
       setPhase('ইঞ্জিনের কোড পড়ছি');
       await new Promise((res, rej) => {
         const s = document.createElement('script');
-        s.src = ORT_CDN + 'ort.min.js';
+        // ort.min.js হলো সব-backend বান্ডল — ওটা ort-wasm-simd-threaded.jsep.mjs
+        // খোঁজে (WebGPU/JSEP), যা আমাদের কাছে নেই। ort.wasm.min.js শুধু WASM
+        // বান্ডল, ওটা ort-wasm-simd-threaded.mjs খোঁজে — যেটা repo-তে আছে।
+        s.src = ORT_CDN + 'ort.wasm.min.js';
         s.onload = res; s.onerror = () => rej(new Error('ইঞ্জিনের কোড ডাউনলোড হলো না'));
         document.head.appendChild(s);
       });
-      ort.env.wasm.wasmPaths = './';
+      // wasmPaths আপেক্ষিক ('./') দিলে ORT সেটা CDN script-এর সাপেক্ষে
+      // import() দিয়ে মেলাতে যায়, base URL about:blank হয়ে ভাঙে।
+      // তাই same-origin absolute URL দিয়ে ফাইল দুটো পিন করে দেওয়া হলো।
+      ort.env.wasm.wasmPaths = {
+        mjs: new URL('ort-wasm-simd-threaded.mjs', location.href).href,
+        wasm: new URL('ort-wasm-simd-threaded.wasm', location.href).href
+      };
       const nThreads = window.crossOriginIsolated
         ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
       ort.env.wasm.numThreads = nThreads;
