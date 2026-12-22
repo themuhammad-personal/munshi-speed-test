@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>মুনশি নতুন মডেল — ফোনে গতি পরীক্ষা</title>
+<style>
+  body { font-family: system-ui, "Noto Sans Bengali", sans-serif; margin: 0; padding: 16px;
+         background: #faf6ee; color: #2b2118; line-height: 1.55; }
+  h1 { font-size: 20px; margin: 4px 0 8px; }
+  .card { background: #fff; border: 1px solid #e4d8c3; border-radius: 12px;
+          padding: 14px; margin: 12px 0; }
+  button { font-size: 17px; padding: 12px 20px; border: 0; border-radius: 10px;
+           background: #8a5a1e; color: #fff; width: 100%; }
+  button:disabled { background: #c9b896; }
+  input[type=text] { width: 100%; box-sizing: border-box; font-size: 16px;
+                     padding: 10px; border: 1px solid #cbb894;
+                     border-radius: 8px; margin-bottom: 8px; }
+  .big { font-size: 24px; font-weight: 700; }
+  .ok { color: #1d7a2e; } .mid { color: #b26a00; } .bad { color: #b3261e; }
+  .muted { color: #7a6a55; font-size: 13px; }
+  #log { white-space: pre-wrap; font-size: 14px; }
+  .row { border-top: 1px solid #eee2cc; padding: 8px 0; font-size: 14px; }
+  .row .out { white-space: pre-wrap; background: #fbf7ec; border-radius: 8px;
+              padding: 6px 8px; margin-top: 4px; font-size: 13px; }
+  progress { width: 100%; height: 18px; }
+</style>
+</head>
+<body>
+<h1>মুনশি নতুন মডেল — ফোনে গতি পরীক্ষা</h1>
+<p>এটা শুধু পরীক্ষার পেজ, হিসাব অ্যাপের কিছু বদলাবে না, তোমার হিসাবের তথ্যও
+কোথাও যাবে না — সব তোমার ফোনেই চলবে। বোতাম চাপলে মডেলটা
+(প্রায় <b>৯০ MB</b>, ওয়াইফাই থাকলে ভালো) একবার ডাউনলোড হয়ে ফোনে জমা থাকবে;
+পরের বার ডাউনলোড ছাড়াই চলবে। শেষে বড় করে ফলাফল আসবে —
+সেটার <b>স্ক্রিনশট</b> পাঠালেই হবে।</p>
+
+<button id="start">পরীক্ষা শুরু করো</button>
+<div class="card">
+  <progress id="prog" value="0" max="100" style="display:none"></progress>
+  <div id="log">অপেক্ষা করছি…</div>
+</div>
+<div class="card" id="summary" style="display:none"></div>
+
+<div class="card" id="freebox" style="display:none">
+  <h3 style="margin-top:0">নিজের বাক্য দিয়ে দেখো</h3>
+  <input type="text" id="free" placeholder="যেমন: কাল রিকশায় ৮০ টাকা গেল">
+  <button id="freebtn">বোঝাও</button>
+  <div id="freeresult"></div>
+</div>
+
+<div class="card" id="detail" style="display:none">
+  <h3 style="margin-top:0">বাক্য ধরে ফলাফল</h3>
+  <div id="rows"></div>
+</div>
+
+<script src="tokenizer.js"></script>
+<script>
+'use strict';
+const ORT_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const TOOLS = `TOOLS
+add_expense amount cat wallet date qty unit paid :: title | note
+add_income amount cat wallet date :: title | note
+add_due dir amount cat due paid wallet date :: party | title | note
+add_items mode wallet date total due :: party
+  item name|qty|unit|price|basis|cat
+pay_due tx amount wallet date
+edit_tx tx amount date cat wallet due :: title | party | note
+delete_tx tx
+restore_tx tx
+cancel_payment tx amount which
+cancel_transfer amount from:W to:W which
+transfer from:W to:W amount date :: note
+budget_manage action month cat limit from
+report kind month from to cat wallet tx limit :: party
+search_tx kind cat wallet scope month :: query
+shopping_add cat qty unit estimate priority :: title
+shopping_manage action todo amount wallet paid date
+wallet_manage action wallet type opening balance :: name
+category_manage action cat kind :: name
+due_manage action tx due
+navigate page month kind cat wallet scope
+open_form form kind dir tx wallet cat todo month
+settings_manage theme digits lang action
+backup_manage action
+reset_app
+clarify slot options :: question
+chat kind expr :: reply
+refuse reason :: reply
+draft_response action`;
+function stateBlock() {
+  const d = new Date(), iso = d.toISOString().slice(0, 10);
+  return `STATE today=${iso} page=/ lang=bn
+CAT C1=কাঁচাবাজার C2=বাজার সদাই C3=যাতায়াত C4=বাসা ভাড়া C5=ওষুধ C6=বাইরে খাওয়া C7=পোশাক C8=দান সদকা C9=বেতন(income) C10=অন্যান্য
+WALLET W1=নগদ টাকা(default) W2=বিকাশ W3=ব্যাংক হিসাব W4=মানিব্যাগ
+TX T1=রিকশা ভাড়া 60 yesterday C3 T2=চাল 350 -2d C2 T3=ওষুধ 240 -3d C5
+BUDGET month_total=30000
+LAST_TX T1`;
+}
+const SENTENCES = [
+  'আজ সকালে রিকশা ভাড়া ৭০ টাকা দিলাম',
+  'gotokal bazar theke mach kinlam 450 taka diye',
+  'বেতন পেলাম ২৫০০০ টাকা, ব্যাংকে ঢুকেছে',
+  'বাজার করে আনলাম: চাল ৫ কেজি ৩৫০ টাকা, ডাল ১ কেজি ১৪০ টাকা, তেল ১ লিটার ১৯০ টাকা, পেঁয়াজ ২ কেজি ১২০ টাকা, ডিম ১ ডজন ১৫০ টাকা',
+  'ajke haat theke anlam: alu 2 kg 90 taka, begun 1 kg 60 taka, morich 250 gram 40 taka, dhone pata 20 taka',
+  'এই মাসে মোট কত খরচ হলো?',
+  'গত মাসে কোন খাতে সবচেয়ে বেশি খরচ গেছে?',
+  'সবশেষে লেখা ৫টা হিসাব দেখাও তো',
+  'রহিমকে ২০০০ টাকা ধার দিলাম, আগামী মাসে ফেরত দেবে',
+  'বিকাশে এখন কত টাকা আছে?',
+  'ওষুধ কিনলাম আজ',
+  'আজকের আবহাওয়া কেমন থাকবে?'
+];
+const logEl = document.getElementById('log');
+const progEl = document.getElementById('prog');
+function log(s) { logEl.textContent += '\n' + s; }
+function fmtS(ms) { return (ms / 1000).toFixed(2) + ' সেকেন্ড'; }
+function median(a) { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
+
+let session = null, tokenizer = null;
+
+async function fetchCached(url, label) {
+  const cache = await caches.open('munshi-gptq-v1');
+  const hit = await cache.match(url);
+  if (hit) { log(label + ': ফোনে জমা আছে, ডাউনলোড লাগল না'); return await hit.arrayBuffer(); }
+  log(label + ': ডাউনলোড হচ্ছে…');
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(url + ' HTTP ' + resp.status);
+  const total = +resp.headers.get('Content-Length') || 0;
+  const reader = resp.body.getReader();
+  const chunks = []; let got = 0;
+  progEl.style.display = 'block';
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    chunks.push(value); got += value.length;
+    if (total) progEl.value = Math.round(got / total * 100);
+    progEl.title = label + ' ' + (got / 1048576).toFixed(1) + ' MB';
+  }
+  progEl.style.display = 'none';
+  const buf = await new Blob(chunks).arrayBuffer();
+  await cache.put(url, new Response(buf.slice(0)));
+  log(label + ': ডাউনলোড শেষ (' + (buf.byteLength / 1048576).toFixed(1) + ' MB), ফোনে জমা রাখা হলো');
+  return buf;
+}
+
+async function loadAll() {
+  if (session) return;
+  const t0 = performance.now();
+  const s = document.createElement('script');
+  s.src = ORT_CDN + 'ort.min.js';
+  await new Promise((res, rej) => { s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  ort.env.wasm.wasmPaths = ORT_CDN;
+  ort.env.wasm.numThreads = 1;
+  const tokBuf = await fetchCached('tokenizer.json', 'Tokenizer');
+  tokenizer = new MunshiTokenizer(JSON.parse(new TextDecoder().decode(tokBuf)));
+  const modelBuf = await fetchCached('model.onnx', 'মডেল (graph)');
+  const dataBuf = await fetchCached('model.onnx.data', 'মডেলের ওজন');
+  log('মডেল চালু করা হচ্ছে…');
+  const opts = ep => ({
+    executionProviders: [ep],
+    externalData: [{path: 'model.onnx.data', data: new Uint8Array(dataBuf)}],
+    graphOptimizationLevel: 'all'
+  });
+  try {
+    session = await ort.InferenceSession.create(new Uint8Array(modelBuf), opts('webgpu'));
+    log('ইঞ্জিন: WebGPU (GPU)');
+  } catch (e) {
+    log('WebGPU পাওয়া যায়নি, WASM (CPU) দিয়ে চলবে');
+    session = await ort.InferenceSession.create(new Uint8Array(modelBuf), opts('wasm'));
+    log('ইঞ্জিন: WASM (CPU)');
+  }
+  log('মডেল তৈরি। প্রথম লোডে মোট সময়: ' + fmtS(performance.now() - t0));
+}
+
+const SLIDING = i => (i % 6) !== 5;
+let prefixPast = null, prefixLen = 0;
+function emptyPast() {
+  const past = {};
+  for (let i = 0; i < 18; i++) {
+    past['past_key_' + i] = new ort.Tensor('float32', new Float32Array(0), [1, 1, 0, 256]);
+    past['past_value_' + i] = new ort.Tensor('float32', new Float32Array(0), [1, 1, 0, 256]);
+  }
+  return past;
+}
+function cropPast(out) {
+  const nextPast = {};
+  for (let i = 0; i < 18; i++) {
+    for (const kind of ['key', 'value']) {
+      let t = out['present_' + kind + '_' + i];
+      if (SLIDING(i) && t.dims[2] > 511) {
+        t = new ort.Tensor('float32', t.data.slice((t.dims[2] - 511) * 256), [1, 1, 511, 256]);
+      } else {
+        t = new ort.Tensor('float32', t.data.slice(), t.dims.slice());
+      }
+      nextPast['past_' + kind + '_' + i] = t;
+    }
+  }
+  return nextPast;
+}
+async function buildPrefix() {
+  if (prefixPast) return;
+  const t0 = performance.now();
+  const prompt = '<bos>' + TOOLS + '\n' + stateBlock() + '\nUSER ';
+  const ids = tokenizer.encode(prompt);
+  const out = await session.run(Object.assign({
+    input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
+    position_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map((_, i) => BigInt(i))), [1, ids.length])
+  }, emptyPast()));
+  prefixPast = cropPast(out);
+  prefixLen = ids.length;
+  log('স্থির অংশ (' + prefixLen + ' token) একবার পড়া হলো: ' + fmtS(performance.now() - t0) +
+      ' — প্রতি বাক্যে এটা আর লাগবে না');
+}
+async function generate(userText) {
+  await buildPrefix();
+  const ids = tokenizer.encode(userText + '\n');
+  const past = {};
+  for (const k in prefixPast) {
+    const t = prefixPast[k];
+    past[k] = new ort.Tensor('float32', t.data.slice(), t.dims.slice());
+  }
+  const t0 = performance.now();
+  let out = await session.run(Object.assign({
+    input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
+    position_ids: new ort.Tensor('int64',
+      BigInt64Array.from(ids.map((_, i) => BigInt(prefixLen + i))), [1, ids.length])
+  }, past));
+  const tPrefill = performance.now() - t0;
+  const gen = [];
+  let pos = prefixLen + ids.length;
+  while (gen.length < 160) {
+    const logits = out.logits.data;
+    let best = 0;
+    for (let i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
+    if (best === 15 || best === 1) break;
+    gen.push(best);
+    out = await session.run(Object.assign({
+      input_ids: new ort.Tensor('int64', BigInt64Array.from([BigInt(best)]), [1, 1]),
+      position_ids: new ort.Tensor('int64', BigInt64Array.from([BigInt(pos)]), [1, 1])
+    }, cropPast(out)));
+    pos++;
+  }
+  const total = performance.now() - t0;
+  return {text: tokenizer.decode(gen).trim(), promptTokens: prefixLen + ids.length,
+          outTokens: gen.length, prefillMs: tPrefill, totalMs: total};
+}
+
+document.getElementById('start').onclick = async () => {
+  const btn = document.getElementById('start');
+  btn.disabled = true;
+  try {
+    await loadAll();
+    log('গরম করা হচ্ছে (প্রথম বাক্য, হিসাবের বাইরে)…');
+    await generate(SENTENCES[0]);
+    const rows = [], totals = [];
+    document.getElementById('detail').style.display = 'block';
+    const rowsEl = document.getElementById('rows');
+    rowsEl.innerHTML = '';
+    for (let i = 0; i < SENTENCES.length; i++) {
+      log('বাক্য ' + (i + 1) + '/' + SENTENCES.length + ' চলছে…');
+      const r = await generate(SENTENCES[i]);
+      totals.push(r.totalMs);
+      const div = document.createElement('div');
+      div.className = 'row';
+      div.innerHTML = '<b>' + SENTENCES[i] + '</b><br><span class="muted">মোট ' +
+        fmtS(r.totalMs) + ' (শুরুতে পড়া ' + fmtS(r.prefillMs) + ', উত্তর ' +
+        r.outTokens + ' token, ' +
+        (r.outTokens / Math.max(r.totalMs - r.prefillMs, 1) * 1000).toFixed(1) +
+        ' token/সেকেন্ড)</span><div class="out"></div>';
+      div.querySelector('.out').textContent = r.text;
+      rowsEl.appendChild(div);
+    }
+    const med = median(totals), worst = Math.max(...totals);
+    let cls, verdict;
+    if (med <= 2000) { cls = 'ok'; verdict = 'ভালো — মূল মুখ হিসেবে চলবে'; }
+    else if (med <= 4000) { cls = 'mid'; verdict = 'চলনসই — "ভাবছি…" দেখালে ব্যবহার করা যাবে'; }
+    else { cls = 'bad'; verdict = 'কঠিন — এত ধীর হলে মূল মুখ করা যাবে না'; }
+    const sum = document.getElementById('summary');
+    sum.style.display = 'block';
+    sum.innerHTML = '<div class="big ' + cls + '">' + verdict + '</div>' +
+      '<p>মাঝামাঝি (median) সময় প্রতি বাক্যে: <b>' + fmtS(med) + '</b><br>' +
+      'সবচেয়ে ধীর বাক্য: ' + fmtS(worst) + '<br>' +
+      '<span class="muted">মাপকাঠি: ≤২ সেকেন্ড ভালো, ≤৪ সেকেন্ড চলনসই, তার বেশি কঠিন। ' +
+      'উত্তর সাধারণত ২০–৯০ token, তাই এই সময়টাই ব্যবহারকারীর অপেক্ষা।</span></p>' +
+      '<p>এই কার্ডটার স্ক্রিনশট পাঠালেই হবে।</p>';
+    document.getElementById('freebox').style.display = 'block';
+    log('পরীক্ষা শেষ ✅');
+  } catch (e) {
+    log('ভুল হয়েছে: ' + (e && e.message ? e.message : e));
+  }
+  btn.disabled = false;
+};
+
+document.getElementById('freebtn').onclick = async () => {
+  const v = document.getElementById('free').value.trim();
+  if (!v || !session) return;
+  const el = document.getElementById('freeresult');
+  el.textContent = 'ভাবছি…';
+  try {
+    const r = await generate(v);
+    el.innerHTML = '<div class="row"><span class="muted">' + fmtS(r.totalMs) +
+      '</span><div class="out"></div></div>';
+    el.querySelector('.out').textContent = r.text;
+  } catch (e) { el.textContent = 'ভুল: ' + e.message; }
+};
+</script>
+</body>
+</html>
