@@ -41,8 +41,11 @@
 </div>
 <div class="card" id="summary" style="display:none"></div>
 
-<div class="card" id="freebox" style="display:none">
+<div class="card" id="freebox">
   <h3 style="margin-top:0">নিজের বাক্য দিয়ে দেখো</h3>
+  <p class="muted" id="freehint">মডেল চালু হলে এখানে নিজের বাক্য লিখে পাঠাতে পারবে।
+  উপরের বোতামে পরীক্ষা শুরু করলেই মডেল চালু হবে; অথবা সরাসরি বাক্য লিখে
+  "বোঝাও" চাপলেও মডেল আগে চালু হয়ে তারপর উত্তর দেবে।</p>
   <input type="text" id="free" placeholder="যেমন: কাল রিকশায় ৮০ টাকা গেল">
   <button id="freebtn">বোঝাও</button>
   <div id="freeresult"></div>
@@ -116,7 +119,7 @@ function log(s) { logEl.textContent += '\n' + s; }
 function fmtS(ms) { return (ms / 1000).toFixed(2) + ' সেকেন্ড'; }
 function median(a) { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
 
-let session = null, tokenizer = null;
+let session = null, tokenizer = null, engineName = null, loadingPromise = null;
 
 async function fetchCached(url, label) {
   const cache = await caches.open('munshi-gptq-v1');
@@ -143,8 +146,27 @@ async function fetchCached(url, label) {
   return buf;
 }
 
+async function probeSession(sess) {
+  // Session তৈরি হলেই WebGPU কাজ করবে এমন নয় — কিছু ফোনে kernel চালানোর
+  // সময় shape error আসে। তাই ছোট্ট একটা আসল inference চালিয়ে যাচাই করি।
+  const ids = tokenizer.encode('<bos>USER ');
+  const out = await sess.run(Object.assign({
+    input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
+    position_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map((_, i) => BigInt(i))), [1, ids.length])
+  }, emptyPast()));
+  if (!out.logits || !out.logits.data || !isFinite(out.logits.data[0])) {
+    throw new Error('probe output ঠিক নেই');
+  }
+}
+
 async function loadAll() {
   if (session) return;
+  if (loadingPromise) return loadingPromise;
+  loadingPromise = loadAllInner();
+  try { await loadingPromise; } finally { loadingPromise = null; }
+}
+
+async function loadAllInner() {
   const t0 = performance.now();
   const s = document.createElement('script');
   s.src = ORT_CDN + 'ort.min.js';
@@ -161,14 +183,31 @@ async function loadAll() {
     externalData: [{path: 'model.onnx.data', data: new Uint8Array(dataBuf)}],
     graphOptimizationLevel: 'all'
   });
-  try {
-    session = await ort.InferenceSession.create(new Uint8Array(modelBuf), opts('webgpu'));
-    log('ইঞ্জিন: WebGPU (GPU)');
-  } catch (e) {
-    log('WebGPU পাওয়া যায়নি, WASM (CPU) দিয়ে চলবে');
-    session = await ort.InferenceSession.create(new Uint8Array(modelBuf), opts('wasm'));
-    log('ইঞ্জিন: WASM (CPU)');
+  let webgpuError = null;
+  if (navigator.gpu) {
+    try {
+      const sess = await ort.InferenceSession.create(new Uint8Array(modelBuf), opts('webgpu'));
+      await probeSession(sess);
+      session = sess; engineName = 'WebGPU (GPU)';
+    } catch (e) {
+      webgpuError = e;
+      log('WebGPU দিয়ে মডেল চালানো গেল না (' +
+          (e && e.message ? e.message : e) + ')');
+      log('একই ডাউনলোড করা মডেল দিয়েই WASM (CPU) ইঞ্জিনে বদলে নিচ্ছি — ' +
+          'আবার ডাউনলোড লাগবে না। WASM ধীর হতে পারে, সেটাও এই পরীক্ষারই অংশ।');
+    }
+  } else {
+    log('এই ব্রাউজারে WebGPU নেই, WASM (CPU) দিয়ে চলবে');
   }
+  if (!session) {
+    const sess = await ort.InferenceSession.create(new Uint8Array(modelBuf), opts('wasm'));
+    await probeSession(sess);
+    session = sess; engineName = 'WASM (CPU)';
+  }
+  prefixPast = null;
+  log('ইঞ্জিন: ' + engineName);
+  document.getElementById('freehint').textContent =
+    'মডেল তৈরি (' + engineName + ') — এখন নিজের বাক্য লিখে "বোঝাও" চাপো।';
   log('মডেল তৈরি। প্রথম লোডে মোট সময়: ' + fmtS(performance.now() - t0));
 }
 
@@ -278,31 +317,45 @@ document.getElementById('start').onclick = async () => {
     const sum = document.getElementById('summary');
     sum.style.display = 'block';
     sum.innerHTML = '<div class="big ' + cls + '">' + verdict + '</div>' +
-      '<p>মাঝামাঝি (median) সময় প্রতি বাক্যে: <b>' + fmtS(med) + '</b><br>' +
+      '<p>ইঞ্জিন: <b>' + engineName + '</b><br>' +
+      'মাঝামাঝি (median) সময় প্রতি বাক্যে: <b>' + fmtS(med) + '</b><br>' +
       'সবচেয়ে ধীর বাক্য: ' + fmtS(worst) + '<br>' +
       '<span class="muted">মাপকাঠি: ≤২ সেকেন্ড ভালো, ≤৪ সেকেন্ড চলনসই, তার বেশি কঠিন। ' +
       'উত্তর সাধারণত ২০–৯০ token, তাই এই সময়টাই ব্যবহারকারীর অপেক্ষা।</span></p>' +
       '<p>এই কার্ডটার স্ক্রিনশট পাঠালেই হবে।</p>';
-    document.getElementById('freebox').style.display = 'block';
     log('পরীক্ষা শেষ ✅');
   } catch (e) {
     log('ভুল হয়েছে: ' + (e && e.message ? e.message : e));
+    log('আবার চেষ্টা করতে বোতামটা আবার চাপতে পারো; মডেল চালু হয়ে থাকলে ' +
+        'নিচে নিজের বাক্য দিয়েও দেখতে পারো।');
   }
   btn.disabled = false;
 };
 
 document.getElementById('freebtn').onclick = async () => {
   const v = document.getElementById('free').value.trim();
-  if (!v || !session) return;
   const el = document.getElementById('freeresult');
-  el.textContent = 'ভাবছি…';
+  if (!v) { el.textContent = 'আগে একটা বাক্য লেখো।'; return; }
+  const btn = document.getElementById('freebtn');
+  btn.disabled = true;
   try {
+    if (!session) {
+      el.textContent = 'মডেল চালু করা হচ্ছে (প্রথমবার ডাউনলোড হতে পারে)…';
+      await loadAll();
+    }
+    el.textContent = 'ভাবছি… (' + engineName + ')';
     const r = await generate(v);
     el.innerHTML = '<div class="row"><span class="muted">' + fmtS(r.totalMs) +
-      '</span><div class="out"></div></div>';
+      ' · ' + engineName + '</span><div class="out"></div></div>';
     el.querySelector('.out').textContent = r.text;
-  } catch (e) { el.textContent = 'ভুল: ' + e.message; }
+  } catch (e) {
+    el.textContent = 'ভুল: ' + (e && e.message ? e.message : e);
+  }
+  btn.disabled = false;
 };
+document.getElementById('free').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('freebtn').click();
+});
 </script>
 </body>
 </html>
