@@ -11,15 +11,17 @@
   .card { background: #fff; border: 1px solid #e4d8c3; border-radius: 12px;
           padding: 14px; margin: 12px 0; }
   button { font-size: 17px; padding: 12px 20px; border: 0; border-radius: 10px;
-           background: #8a5a1e; color: #fff; width: 100%; }
+           background: #8a5a1e; color: #fff; width: 100%; margin-top: 8px; }
   button:disabled { background: #c9b896; }
+  button.secondary { background: #fff; color: #8a5a1e; border: 1px solid #8a5a1e; }
   input[type=text] { width: 100%; box-sizing: border-box; font-size: 16px;
                      padding: 10px; border: 1px solid #cbb894;
                      border-radius: 8px; margin-bottom: 8px; }
   .big { font-size: 24px; font-weight: 700; }
   .ok { color: #1d7a2e; } .mid { color: #b26a00; } .bad { color: #b3261e; }
   .muted { color: #7a6a55; font-size: 13px; }
-  #log { white-space: pre-wrap; font-size: 14px; }
+  #status { font-size: 16px; font-weight: 600; }
+  #log { white-space: pre-wrap; font-size: 13px; color: #5a4a35; }
   .row { border-top: 1px solid #eee2cc; padding: 8px 0; font-size: 14px; }
   .row .out { white-space: pre-wrap; background: #fbf7ec; border-radius: 8px;
               padding: 6px 8px; margin-top: 4px; font-size: 13px; }
@@ -29,28 +31,33 @@
 <body>
 <h1>মুনশি নতুন মডেল — ফোনে গতি পরীক্ষা</h1>
 <p>এটা শুধু পরীক্ষার পেজ, হিসাব অ্যাপের কিছু বদলাবে না, তোমার হিসাবের তথ্যও
-কোথাও যাবে না — সব তোমার ফোনেই চলবে। বোতাম চাপলে মডেলটা
-(প্রায় <b>৯০ MB</b>, ওয়াইফাই থাকলে ভালো) একবার ডাউনলোড হয়ে ফোনে জমা থাকবে;
-পরের বার ডাউনলোড ছাড়াই চলবে। শেষে বড় করে ফলাফল আসবে —
-সেটার <b>স্ক্রিনশট</b> পাঠালেই হবে।</p>
+কোথাও যাবে না — সব তোমার ফোনেই চলবে। পেজ খুললেই মডেল <b>একবার</b> চালু হবে;
+আগে ডাউনলোড করা থাকলে আবার ডাউনলোড লাগবে না।</p>
 
-<button id="start">পরীক্ষা শুরু করো</button>
 <div class="card">
+  <div id="status">শুরু হচ্ছে…</div>
   <progress id="prog" value="0" max="100" style="display:none"></progress>
-  <div id="log">অপেক্ষা করছি…</div>
+  <div id="log"></div>
 </div>
-<div class="card" id="summary" style="display:none"></div>
 
 <div class="card" id="freebox">
   <h3 style="margin-top:0">নিজের বাক্য দিয়ে দেখো</h3>
-  <p class="muted" id="freehint">মডেল চালু হলে এখানে নিজের বাক্য লিখে পাঠাতে পারবে।
-  উপরের বোতামে পরীক্ষা শুরু করলেই মডেল চালু হবে; অথবা সরাসরি বাক্য লিখে
-  "বোঝাও" চাপলেও মডেল আগে চালু হয়ে তারপর উত্তর দেবে।</p>
+  <p class="muted" id="freehint">মডেল তৈরি হলে এখানে নিজের বাক্য লিখে "বোঝাও" চাপো।
+  মডেল তৈরি হওয়ার আগেই লিখে রাখতে পারো — তৈরি হলেই উত্তর আসবে।</p>
   <input type="text" id="free" placeholder="যেমন: কাল রিকশায় ৮০ টাকা গেল">
   <button id="freebtn">বোঝাও</button>
+  <button id="stopbtn" class="secondary" style="display:none">থামাও</button>
   <div id="freeresult"></div>
 </div>
 
+<div class="card">
+  <h3 style="margin-top:0">১২টা বাক্যের গতি পরীক্ষা</h3>
+  <p class="muted">নিজের বাক্য দেখা হয়ে গেলে এটা চালাতে পারো। শেষে বড় করে
+  ফলাফল আসবে — সেটার স্ক্রিনশট পাঠালেই হবে। মাঝপথে থামানোও যাবে।</p>
+  <button id="start">পরীক্ষা শুরু করো</button>
+  <button id="cancelbtn" class="secondary" style="display:none">পরীক্ষা থামাও</button>
+</div>
+<div class="card" id="summary" style="display:none"></div>
 <div class="card" id="detail" style="display:none">
   <h3 style="margin-top:0">বাক্য ধরে ফলাফল</h3>
   <div id="rows"></div>
@@ -113,106 +120,68 @@ const SENTENCES = [
   'ওষুধ কিনলাম আজ',
   'আজকের আবহাওয়া কেমন থাকবে?'
 ];
-const logEl = document.getElementById('log');
-const progEl = document.getElementById('prog');
-function log(s) { logEl.textContent += '\n' + s; }
-function fmtS(ms) { return (ms / 1000).toFixed(2) + ' সেকেন্ড'; }
+/* FAST_META: model.onnx.data (আগের cached ওজন) থেকে model-fast.onnx-এর
+   external buffer সাজানোর মানচিত্র। copies=[srcOff,len,dstOff],
+   weights=[bOff,scaleOff,zpOff,K,N,dstOff] (INT4 -> fp16 dequantize)। */
+const FAST_META = {"totalBytes":231483904,"copies":[[0,2560,0],[2560,1024,2560],[3584,1024,3584],[4608,2560,4608],[7168,2560,7168],[9728,2560,9728],[12288,2560,12288],[14848,1024,14848],[15872,1024,15872],[16896,2560,16896],[19456,2560,19456],[22016,2560,22016],[24576,2560,24576],[27136,1024,27136],[28160,1024,28160],[29184,2560,29184],[31744,2560,31744],[34304,2560,34304],[36864,2560,36864],[39424,1024,39424],[40448,1024,40448],[41472,2560,41472],[44032,2560,44032],[46592,2560,46592],[49152,2560,49152],[51712,1024,51712],[52736,1024,52736],[53760,2560,53760],[56320,2560,56320],[58880,2560,58880],[61440,2560,61440],[64000,1024,64000],[65024,1024,65024],[66048,2560,66048],[68608,2560,68608],[71168,2560,71168],[73728,2560,73728],[76288,1024,76288],[77312,1024,77312],[78336,2560,78336],[80896,2560,80896],[83456,2560,83456],[86016,2560,86016],[88576,1024,88576],[89600,1024,89600],[90624,2560,90624],[93184,2560,93184],[95744,2560,95744],[98304,2560,98304],[100864,1024,100864],[101888,1024,101888],[102912,2560,102912],[105472,2560,105472],[108032,2560,108032],[110592,2560,110592],[113152,1024,113152],[114176,1024,114176],[115200,2560,115200],[117760,2560,117760],[120320,2560,120320],[122880,2560,122880],[125440,1024,125440],[126464,1024,126464],[127488,2560,127488],[130048,2560,130048],[132608,2560,132608],[135168,2560,135168],[137728,1024,137728],[138752,1024,138752],[139776,2560,139776],[142336,2560,142336],[144896,2560,144896],[147456,2560,147456],[150016,1024,150016],[151040,1024,151040],[152064,2560,152064],[154624,2560,154624],[157184,2560,157184],[159744,2560,159744],[162304,1024,162304],[163328,1024,163328],[164352,2560,164352],[166912,2560,166912],[169472,2560,169472],[172032,2560,172032],[174592,1024,174592],[175616,1024,175616],[176640,2560,176640],[179200,2560,179200],[181760,2560,181760],[184320,2560,184320],[186880,1024,186880],[187904,1024,187904],[188928,2560,188928],[191488,2560,191488],[194048,2560,194048],[196608,2560,196608],[199168,1024,199168],[200192,1024,200192],[201216,2560,201216],[203776,2560,203776],[206336,2560,206336],[208896,2560,208896],[211456,1024,211456],[212480,1024,212480],[213504,2560,213504],[216064,2560,216064],[218624,2560,218624],[221184,2560,221184],[57409024,30720000,223744]],"weights":[[223744,551424,592384,640,1024,30943744],[597504,679424,689664,640,256,32254464],[690944,772864,783104,640,256,32582144],[784384,1112064,1153024,1024,640,32909824],[1158144,1813504,1895424,640,2048,34220544],[1905664,2561024,2642944,640,2048,36841984],[2653184,3308544,3390464,2048,640,39463424],[3400704,3728384,3769344,640,1024,42084864],[3774464,3856384,3866624,640,256,43395584],[3867904,3949824,3960064,640,256,43723264],[3961344,4289024,4329984,1024,640,44050944],[4335104,4990464,5072384,640,2048,45361664],[5082624,5737984,5819904,640,2048,47983104],[5830144,6485504,6567424,2048,640,50604544],[6577664,6905344,6946304,640,1024,53225984],[6951424,7033344,7043584,640,256,54536704],[7044864,7126784,7137024,640,256,54864384],[7138304,7465984,7506944,1024,640,55192064],[7512064,8167424,8249344,640,2048,56502784],[8259584,8914944,8996864,640,2048,59124224],[9007104,9662464,9744384,2048,640,61745664],[9754624,10082304,10123264,640,1024,64367104],[10128384,10210304,10220544,640,256,65677824],[10221824,10303744,10313984,640,256,66005504],[10315264,10642944,10683904,1024,640,66333184],[10689024,11344384,11426304,640,2048,67643904],[11436544,12091904,12173824,640,2048,70265344],[12184064,12839424,12921344,2048,640,72886784],[12931584,13259264,13300224,640,1024,75508224],[13305344,13387264,13397504,640,256,76818944],[13398784,13480704,13490944,640,256,77146624],[13492224,13819904,13860864,1024,640,77474304],[13865984,14521344,14603264,640,2048,78785024],[14613504,15268864,15350784,640,2048,81406464],[15361024,16016384,16098304,2048,640,84027904],[16108544,16436224,16477184,640,1024,86649344],[16482304,16564224,16574464,640,256,87960064],[16575744,16657664,16667904,640,256,88287744],[16669184,16996864,17037824,1024,640,88615424],[17042944,17698304,17780224,640,2048,89926144],[17790464,18445824,18527744,640,2048,92547584],[18537984,19193344,19275264,2048,640,95169024],[19285504,19613184,19654144,640,1024,97790464],[19659264,19741184,19751424,640,256,99101184],[19752704,19834624,19844864,640,256,99428864],[19846144,20173824,20214784,1024,640,99756544],[20219904,20875264,20957184,640,2048,101067264],[20967424,21622784,21704704,640,2048,103688704],[21714944,22370304,22452224,2048,640,106310144],[22462464,22790144,22831104,640,1024,108931584],[22836224,22918144,22928384,640,256,110242304],[22929664,23011584,23021824,640,256,110569984],[23023104,23350784,23391744,1024,640,110897664],[23396864,24052224,24134144,640,2048,112208384],[24144384,24799744,24881664,640,2048,114829824],[24891904,25547264,25629184,2048,640,117451264],[25639424,25967104,26008064,640,1024,120072704],[26013184,26095104,26105344,640,256,121383424],[26106624,26188544,26198784,640,256,121711104],[26200064,26527744,26568704,1024,640,122038784],[26573824,27229184,27311104,640,2048,123349504],[27321344,27976704,28058624,640,2048,125970944],[28068864,28724224,28806144,2048,640,128592384],[28816384,29144064,29185024,640,1024,131213824],[29190144,29272064,29282304,640,256,132524544],[29283584,29365504,29375744,640,256,132852224],[29377024,29704704,29745664,1024,640,133179904],[29750784,30406144,30488064,640,2048,134490624],[30498304,31153664,31235584,640,2048,137112064],[31245824,31901184,31983104,2048,640,139733504],[31993344,32321024,32361984,640,1024,142354944],[32367104,32449024,32459264,640,256,143665664],[32460544,32542464,32552704,640,256,143993344],[32553984,32881664,32922624,1024,640,144321024],[32927744,33583104,33665024,640,2048,145631744],[33675264,34330624,34412544,640,2048,148253184],[34422784,35078144,35160064,2048,640,150874624],[35170304,35497984,35538944,640,1024,153496064],[35544064,35625984,35636224,640,256,154806784],[35637504,35719424,35729664,640,256,155134464],[35730944,36058624,36099584,1024,640,155462144],[36104704,36760064,36841984,640,2048,156772864],[36852224,37507584,37589504,640,2048,159394304],[37599744,38255104,38337024,2048,640,162015744],[38347264,38674944,38715904,640,1024,164637184],[38721024,38802944,38813184,640,256,165947904],[38814464,38896384,38906624,640,256,166275584],[38907904,39235584,39276544,1024,640,166603264],[39281664,39937024,40018944,640,2048,167913984],[40029184,40684544,40766464,640,2048,170535424],[40776704,41432064,41513984,2048,640,173156864],[41524224,41851904,41892864,640,1024,175778304],[41897984,41979904,41990144,640,256,177089024],[41991424,42073344,42083584,640,256,177416704],[42084864,42412544,42453504,1024,640,177744384],[42458624,43113984,43195904,640,2048,179055104],[43206144,43861504,43943424,640,2048,181676544],[43953664,44609024,44690944,2048,640,184297984],[44701184,45028864,45069824,640,1024,186919424],[45074944,45156864,45167104,640,256,188230144],[45168384,45250304,45260544,640,256,188557824],[45261824,45589504,45630464,1024,640,188885504],[45635584,46290944,46372864,640,2048,190196224],[46383104,47038464,47120384,640,2048,192817664],[47130624,47785984,47867904,2048,640,195439104],[47878144,48205824,48246784,640,1024,198060544],[48251904,48333824,48344064,640,256,199371264],[48345344,48427264,48437504,640,256,199698944],[48438784,48766464,48807424,1024,640,200026624],[48812544,49467904,49549824,640,2048,201337344],[49560064,50215424,50297344,640,2048,203958784],[50307584,50962944,51044864,2048,640,206580224],[51055104,51382784,51423744,640,1024,209201664],[51428864,51510784,51521024,640,256,210512384],[51522304,51604224,51614464,640,256,210840064],[51615744,51943424,51984384,1024,640,211167744],[51989504,52644864,52726784,640,2048,212478464],[52737024,53392384,53474304,640,2048,215099904],[53484544,54139904,54221824,2048,640,217721344],[54232064,54559744,54600704,640,1024,220342784],[54605824,54687744,54697984,640,256,221653504],[54699264,54781184,54791424,640,256,221981184],[54792704,55120384,55161344,1024,640,222308864],[55166464,55821824,55903744,640,2048,223619584],[55913984,56569344,56651264,640,2048,226241024],[56661504,57316864,57398784,2048,640,228862464]]};
+const yieldUI = () => new Promise(r => setTimeout(r, 0));
+function fmtS(ms) { return (ms / 1000).toFixed(1) + ' সেকেন্ড'; }
 function median(a) { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
 
-let session = null, tokenizer = null, engineName = null, loadingPromise = null;
-
-async function fetchCached(url, label) {
-  const cache = await caches.open('munshi-gptq-v1');
-  const hit = await cache.match(url);
-  if (hit) { log(label + ': ফোনে জমা আছে, ডাউনলোড লাগল না'); return await hit.arrayBuffer(); }
-  log(label + ': ডাউনলোড হচ্ছে…');
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(url + ' HTTP ' + resp.status);
-  const total = +resp.headers.get('Content-Length') || 0;
-  const reader = resp.body.getReader();
-  const chunks = []; let got = 0;
-  progEl.style.display = 'block';
-  while (true) {
-    const {done, value} = await reader.read();
-    if (done) break;
-    chunks.push(value); got += value.length;
-    if (total) progEl.value = Math.round(got / total * 100);
-    progEl.title = label + ' ' + (got / 1048576).toFixed(1) + ' MB';
+const _f32 = new Float32Array(1), _u32 = new Uint32Array(_f32.buffer);
+function f32tof16(v) {
+  _f32[0] = v;
+  const x = _u32[0], sign = (x >> 16) & 0x8000;
+  let exp = ((x >> 23) & 0xff) - 112;
+  let frac = x & 0x7fffff;
+  if (exp >= 31) return sign | 0x7c00;
+  if (exp <= 0) {
+    if (exp < -10) return sign;
+    frac |= 0x800000;
+    const shift = 14 - exp;
+    let half = frac >> shift;
+    if ((frac >> (shift - 1)) & 1 && ((half & 1) || (frac & ((1 << (shift - 1)) - 1)))) half++;
+    return sign | half;
   }
-  progEl.style.display = 'none';
-  const buf = await new Blob(chunks).arrayBuffer();
-  await cache.put(url, new Response(buf.slice(0)));
-  log(label + ': ডাউনলোড শেষ (' + (buf.byteLength / 1048576).toFixed(1) + ' MB), ফোনে জমা রাখা হলো');
-  return buf;
+  let half = sign | (exp << 10) | (frac >> 13);
+  if ((frac >> 12) & 1 && ((half & 1) || (frac & 0xfff))) half++;
+  return half;
 }
 
-async function probeSession(sess) {
-  // Session তৈরি হলেই WebGPU কাজ করবে এমন নয় — কিছু ফোনে kernel চালানোর
-  // সময় shape error আসে। তাই ছোট্ট একটা আসল inference চালিয়ে যাচাই করি।
-  const ids = tokenizer.encode('<bos>USER ');
-  const out = await sess.run(Object.assign({
-    input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
-    position_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map((_, i) => BigInt(i))), [1, ids.length])
-  }, emptyPast()));
-  if (!out.logits || !out.logits.data || !isFinite(out.logits.data[0])) {
-    throw new Error('probe output ঠিক নেই');
-  }
-}
-
-async function loadAll() {
-  if (session) return;
-  if (loadingPromise) return loadingPromise;
-  loadingPromise = loadAllInner();
-  try { await loadingPromise; } finally { loadingPromise = null; }
-}
-
-async function loadAllInner() {
-  const t0 = performance.now();
-  const s = document.createElement('script');
-  s.src = ORT_CDN + 'ort.min.js';
-  await new Promise((res, rej) => { s.onload = res; s.onerror = rej; document.head.appendChild(s); });
-  ort.env.wasm.wasmPaths = ORT_CDN;
-  ort.env.wasm.numThreads = 1;
-  const tokBuf = await fetchCached('tokenizer.json', 'Tokenizer');
-  tokenizer = new MunshiTokenizer(JSON.parse(new TextDecoder().decode(tokBuf)));
-  const modelBuf = await fetchCached('model.onnx', 'মডেল (graph)');
-  const dataBuf = await fetchCached('model.onnx.data', 'মডেলের ওজন');
-  log('মডেল চালু করা হচ্ছে…');
-  const opts = ep => ({
-    executionProviders: [ep],
-    externalData: [{path: 'model.onnx.data', data: new Uint8Array(dataBuf)}],
-    graphOptimizationLevel: 'all'
-  });
-  let webgpuError = null;
-  if (navigator.gpu) {
-    try {
-      const sess = await ort.InferenceSession.create(new Uint8Array(modelBuf), opts('webgpu'));
-      await probeSession(sess);
-      session = sess; engineName = 'WebGPU (GPU)';
-    } catch (e) {
-      webgpuError = e;
-      log('WebGPU দিয়ে মডেল চালানো গেল না (' +
-          (e && e.message ? e.message : e) + ')');
-      log('একই ডাউনলোড করা মডেল দিয়েই WASM (CPU) ইঞ্জিনে বদলে নিচ্ছি — ' +
-          'আবার ডাউনলোড লাগবে না। WASM ধীর হতে পারে, সেটাও এই পরীক্ষারই অংশ।');
+/* আগের cached INT4 ওজন থেকে দ্রুত graph-এর buffer বানাও (chunk ধরে,
+   মাঝে মাঝে UI-কে ছেড়ে দিয়ে যাতে পেজ আটকে না থাকে)। */
+async function buildFastBuffer(dataBuf, onProgress) {
+  const src = new Uint8Array(dataBuf);
+  const out = new Uint8Array(FAST_META.totalBytes);
+  const out16 = new Uint16Array(out.buffer);
+  for (const [s, len, d] of FAST_META.copies) out.set(src.subarray(s, s + len), d);
+  const W = FAST_META.weights;
+  for (let wi = 0; wi < W.length; wi++) {
+    const [bOff, sOff, zOff, K, N, dstOff] = W[wi];
+    const ng = K / 64;
+    const scales = new Float32Array(dataBuf, sOff, N * ng);
+    const dst16 = dstOff / 2;
+    for (let n = 0; n < N; n++) {
+      for (let g = 0; g < ng; g++) {
+        const zpPacked = src[zOff + n * (ng / 2) + (g >> 1)];
+        const zp = (g & 1) ? zpPacked >> 4 : zpPacked & 15;
+        const scale = scales[n * ng + g];
+        const bBase = bOff + (n * ng + g) * 32;
+        const kBase = g * 64;
+        for (let j = 0; j < 32; j++) {
+          const byte = src[bBase + j], k = kBase + j * 2;
+          out16[dst16 + k * N + n] = f32tof16(((byte & 15) - zp) * scale);
+          out16[dst16 + (k + 1) * N + n] = f32tof16(((byte >> 4) - zp) * scale);
+        }
+      }
     }
-  } else {
-    log('এই ব্রাউজারে WebGPU নেই, WASM (CPU) দিয়ে চলবে');
+    if (onProgress && wi % 4 === 3) { onProgress((wi + 1) / W.length); await yieldUI(); }
   }
-  if (!session) {
-    const sess = await ort.InferenceSession.create(new Uint8Array(modelBuf), opts('wasm'));
-    await probeSession(sess);
-    session = sess; engineName = 'WASM (CPU)';
-  }
-  prefixPast = null;
-  log('ইঞ্জিন: ' + engineName);
-  document.getElementById('freehint').textContent =
-    'মডেল তৈরি (' + engineName + ') — এখন নিজের বাক্য লিখে "বোঝাও" চাপো।';
-  log('মডেল তৈরি। প্রথম লোডে মোট সময়: ' + fmtS(performance.now() - t0));
+  if (onProgress) onProgress(1);
+  return out;
 }
 
 const SLIDING = i => (i % 6) !== 5;
-let prefixPast = null, prefixLen = 0;
 function emptyPast() {
   const past = {};
   for (let i = 0; i < 18; i++) {
@@ -236,126 +205,285 @@ function cropPast(out) {
   }
   return nextPast;
 }
-async function buildPrefix() {
-  if (prefixPast) return;
-  const t0 = performance.now();
-  const prompt = '<bos>' + TOOLS + '\n' + stateBlock() + '\nUSER ';
-  const ids = tokenizer.encode(prompt);
-  const out = await session.run(Object.assign({
-    input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
-    position_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map((_, i) => BigInt(i))), [1, ids.length])
-  }, emptyPast()));
-  prefixPast = cropPast(out);
-  prefixLen = ids.length;
-  log('স্থির অংশ (' + prefixLen + ' token) একবার পড়া হলো: ' + fmtS(performance.now() - t0) +
-      ' — প্রতি বাক্যে এটা আর লাগবে না');
-}
-async function generate(userText) {
-  await buildPrefix();
-  const ids = tokenizer.encode(userText + '\n');
-  const past = {};
-  for (const k in prefixPast) {
-    const t = prefixPast[k];
-    past[k] = new ort.Tensor('float32', t.data.slice(), t.dims.slice());
+
+/* একবার তৈরি engine: session + prefix KV একবারই, সব বাক্যে reuse। */
+class Engine {
+  constructor(session, tokenizer, engineName) {
+    this.session = session; this.tokenizer = tokenizer; this.engineName = engineName;
+    this.prefixPast = null; this.prefixLen = 0;
   }
-  const t0 = performance.now();
-  let out = await session.run(Object.assign({
-    input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
-    position_ids: new ort.Tensor('int64',
-      BigInt64Array.from(ids.map((_, i) => BigInt(prefixLen + i))), [1, ids.length])
-  }, past));
-  const tPrefill = performance.now() - t0;
-  const gen = [];
-  let pos = prefixLen + ids.length;
-  while (gen.length < 160) {
-    const logits = out.logits.data;
-    let best = 0;
-    for (let i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
-    if (best === 15 || best === 1) break;
-    gen.push(best);
-    out = await session.run(Object.assign({
-      input_ids: new ort.Tensor('int64', BigInt64Array.from([BigInt(best)]), [1, 1]),
-      position_ids: new ort.Tensor('int64', BigInt64Array.from([BigInt(pos)]), [1, 1])
-    }, cropPast(out)));
-    pos++;
+  async buildPrefix() {
+    if (this.prefixPast) return 0;
+    const t0 = performance.now();
+    const ids = this.tokenizer.encode('<bos>' + TOOLS + '\n' + stateBlock() + '\nUSER ');
+    const out = await this.session.run(Object.assign({
+      input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
+      position_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map((_, i) => BigInt(i))), [1, ids.length])
+    }, emptyPast()));
+    this.prefixPast = cropPast(out);
+    this.prefixLen = ids.length;
+    return performance.now() - t0;
   }
-  const total = performance.now() - t0;
-  return {text: tokenizer.decode(gen).trim(), promptTokens: prefixLen + ids.length,
-          outTokens: gen.length, prefillMs: tPrefill, totalMs: total};
+  async generate(userText, onProgress, shouldStop) {
+    await this.buildPrefix();
+    const ids = this.tokenizer.encode(userText + '\n');
+    const past = {};
+    for (const k in this.prefixPast) {
+      const t = this.prefixPast[k];
+      past[k] = new ort.Tensor('float32', t.data.slice(), t.dims.slice());
+    }
+    const t0 = performance.now();
+    let out = await this.session.run(Object.assign({
+      input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
+      position_ids: new ort.Tensor('int64',
+        BigInt64Array.from(ids.map((_, i) => BigInt(this.prefixLen + i))), [1, ids.length])
+    }, past));
+    const tPrefill = performance.now() - t0;
+    const gen = [];
+    let pos = this.prefixLen + ids.length;
+    while (gen.length < 160) {
+      const logits = out.logits.data;
+      let best = 0;
+      for (let i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
+      if (best === 15 || best === 1) break;
+      gen.push(best);
+      if (onProgress) onProgress(gen.length, performance.now() - t0);
+      if (shouldStop && shouldStop()) break;
+      out = await this.session.run(Object.assign({
+        input_ids: new ort.Tensor('int64', BigInt64Array.from([BigInt(best)]), [1, 1]),
+        position_ids: new ort.Tensor('int64', BigInt64Array.from([BigInt(pos)]), [1, 1])
+      }, cropPast(out)));
+      pos++;
+      if (gen.length % 4 === 0) await yieldUI();
+    }
+    return {text: this.tokenizer.decode(gen).trim(), outTokens: gen.length,
+            prefillMs: tPrefill, totalMs: performance.now() - t0,
+            stopped: !!(shouldStop && shouldStop())};
+  }
 }
 
-document.getElementById('start').onclick = async () => {
-  const btn = document.getElementById('start');
-  btn.disabled = true;
-  try {
-    await loadAll();
-    log('গরম করা হচ্ছে (প্রথম বাক্য, হিসাবের বাইরে)…');
-    await generate(SENTENCES[0]);
-    const rows = [], totals = [];
-    document.getElementById('detail').style.display = 'block';
-    const rowsEl = document.getElementById('rows');
-    rowsEl.innerHTML = '';
-    for (let i = 0; i < SENTENCES.length; i++) {
-      log('বাক্য ' + (i + 1) + '/' + SENTENCES.length + ' চলছে…');
-      const r = await generate(SENTENCES[i]);
-      totals.push(r.totalMs);
-      const div = document.createElement('div');
-      div.className = 'row';
-      div.innerHTML = '<b>' + SENTENCES[i] + '</b><br><span class="muted">মোট ' +
-        fmtS(r.totalMs) + ' (শুরুতে পড়া ' + fmtS(r.prefillMs) + ', উত্তর ' +
-        r.outTokens + ' token, ' +
-        (r.outTokens / Math.max(r.totalMs - r.prefillMs, 1) * 1000).toFixed(1) +
-        ' token/সেকেন্ড)</span><div class="out"></div>';
-      div.querySelector('.out').textContent = r.text;
-      rowsEl.appendChild(div);
-    }
-    const med = median(totals), worst = Math.max(...totals);
-    let cls, verdict;
-    if (med <= 2000) { cls = 'ok'; verdict = 'ভালো — মূল মুখ হিসেবে চলবে'; }
-    else if (med <= 4000) { cls = 'mid'; verdict = 'চলনসই — "ভাবছি…" দেখালে ব্যবহার করা যাবে'; }
-    else { cls = 'bad'; verdict = 'কঠিন — এত ধীর হলে মূল মুখ করা যাবে না'; }
-    const sum = document.getElementById('summary');
-    sum.style.display = 'block';
-    sum.innerHTML = '<div class="big ' + cls + '">' + verdict + '</div>' +
-      '<p>ইঞ্জিন: <b>' + engineName + '</b><br>' +
-      'মাঝামাঝি (median) সময় প্রতি বাক্যে: <b>' + fmtS(med) + '</b><br>' +
-      'সবচেয়ে ধীর বাক্য: ' + fmtS(worst) + '<br>' +
-      '<span class="muted">মাপকাঠি: ≤২ সেকেন্ড ভালো, ≤৪ সেকেন্ড চলনসই, তার বেশি কঠিন। ' +
-      'উত্তর সাধারণত ২০–৯০ token, তাই এই সময়টাই ব্যবহারকারীর অপেক্ষা।</span></p>' +
-      '<p>এই কার্ডটার স্ক্রিনশট পাঠালেই হবে।</p>';
-    log('পরীক্ষা শেষ ✅');
-  } catch (e) {
-    log('ভুল হয়েছে: ' + (e && e.message ? e.message : e));
-    log('আবার চেষ্টা করতে বোতামটা আবার চাপতে পারো; মডেল চালু হয়ে থাকলে ' +
-        'নিচে নিজের বাক্য দিয়েও দেখতে পারো।');
-  }
-  btn.disabled = false;
-};
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {buildFastBuffer, Engine, FAST_META, TOOLS, stateBlock, SENTENCES, f32tof16};
+}
 
-document.getElementById('freebtn').onclick = async () => {
-  const v = document.getElementById('free').value.trim();
-  const el = document.getElementById('freeresult');
-  if (!v) { el.textContent = 'আগে একটা বাক্য লেখো।'; return; }
-  const btn = document.getElementById('freebtn');
-  btn.disabled = true;
-  try {
-    if (!session) {
-      el.textContent = 'মডেল চালু করা হচ্ছে (প্রথমবার ডাউনলোড হতে পারে)…';
-      await loadAll();
-    }
-    el.textContent = 'ভাবছি… (' + engineName + ')';
-    const r = await generate(v);
-    el.innerHTML = '<div class="row"><span class="muted">' + fmtS(r.totalMs) +
-      ' · ' + engineName + '</span><div class="out"></div></div>';
-    el.querySelector('.out').textContent = r.text;
-  } catch (e) {
-    el.textContent = 'ভুল: ' + (e && e.message ? e.message : e);
+if (typeof document !== 'undefined') {
+  const $ = id => document.getElementById(id);
+  const statusEl = $('status'), logEl = $('log'), progEl = $('prog');
+  let engine = null, loadPromise = null, busy = false, stopFlag = false;
+  let phaseText = 'শুরু হচ্ছে', phaseStart = performance.now(), timer = null;
+
+  function log(s) { logEl.textContent += (logEl.textContent ? '\n' : '') + s; }
+  function setPhase(text) {
+    phaseText = text; phaseStart = performance.now();
+    statusEl.textContent = text + '…';
+    if (!timer) timer = setInterval(() => {
+      statusEl.textContent = phaseText + '… (' +
+        Math.floor((performance.now() - phaseStart) / 1000) + ' সেকেন্ড)';
+    }, 500);
   }
-  btn.disabled = false;
-};
-document.getElementById('free').addEventListener('keydown', e => {
-  if (e.key === 'Enter') document.getElementById('freebtn').click();
-});
+  function setReady(text) {
+    phaseText = text;
+    if (timer) { clearInterval(timer); timer = null; }
+    statusEl.textContent = text;
+    progEl.style.display = 'none';
+  }
+
+  async function fetchCached(url, label) {
+    const cache = await caches.open('munshi-gptq-v1');
+    const hit = await cache.match(url);
+    if (hit) { log(label + ': ফোনে জমা আছে, ডাউনলোড লাগল না'); return await hit.arrayBuffer(); }
+    setPhase(label + ' ডাউনলোড হচ্ছে');
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(url + ' HTTP ' + resp.status);
+    const total = +resp.headers.get('Content-Length') || 0;
+    const reader = resp.body.getReader();
+    const chunks = []; let got = 0;
+    progEl.style.display = 'block'; progEl.value = 0;
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      if (total) progEl.value = Math.round(got / total * 100);
+      setPhase(label + ' ডাউনলোড হচ্ছে — ' + (got / 1048576).toFixed(1) +
+               (total ? ' / ' + (total / 1048576).toFixed(1) : '') + ' MB');
+    }
+    progEl.style.display = 'none';
+    const buf = await new Blob(chunks).arrayBuffer();
+    try { await cache.put(url, new Response(buf.slice(0))); } catch (e) { /* জমা না হলেও চলবে */ }
+    log(label + ': ডাউনলোড শেষ (' + (buf.byteLength / 1048576).toFixed(1) + ' MB)');
+    return buf;
+  }
+
+  async function probe(sess) {
+    const ids = engineTokenizer.encode('<bos>USER ');
+    const out = await sess.run(Object.assign({
+      input_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
+      position_ids: new ort.Tensor('int64', BigInt64Array.from(ids.map((_, i) => BigInt(i))), [1, ids.length])
+    }, emptyPast()));
+    if (!out.logits || !isFinite(out.logits.data[0])) throw new Error('probe output ঠিক নেই');
+  }
+  let engineTokenizer = null;
+
+  async function loadOnce() {
+    if (engine) return engine;
+    if (loadPromise) return loadPromise;
+    loadPromise = (async () => {
+      const t0 = performance.now();
+      setPhase('ইঞ্জিনের কোড পড়ছি');
+      await new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = ORT_CDN + 'ort.min.js';
+        s.onload = res; s.onerror = () => rej(new Error('ইঞ্জিনের কোড ডাউনলোড হলো না'));
+        document.head.appendChild(s);
+      });
+      ort.env.wasm.wasmPaths = ORT_CDN;
+      ort.env.wasm.numThreads = 1;
+      setPhase('ক্যাশ থেকে পড়ছি');
+      const tokBuf = await fetchCached('tokenizer.json', 'Tokenizer');
+      engineTokenizer = new MunshiTokenizer(JSON.parse(new TextDecoder().decode(tokBuf)));
+      let dataBuf = await fetchCached('model.onnx.data', 'মডেলের ওজন');
+      let sess = null, engineName = null;
+      try {
+        const fastGraph = await fetchCached('model-fast.onnx', 'দ্রুত graph (ছোট)');
+        setPhase('ওজন দ্রুত আকারে সাজাচ্ছি');
+        progEl.style.display = 'block'; progEl.value = 0;
+        let fastBuf = await buildFastBuffer(dataBuf, f => {
+          progEl.value = Math.round(f * 100);
+          setPhase('ওজন দ্রুত আকারে সাজাচ্ছি — ' + Math.round(f * 100) + '%');
+        });
+        progEl.style.display = 'none';
+        setPhase('মডেল চালু হচ্ছে (দ্রুত WASM)');
+        sess = await ort.InferenceSession.create(new Uint8Array(fastGraph), {
+          executionProviders: ['wasm'],
+          externalData: [{path: 'model-fast.onnx.data', data: fastBuf}],
+          graphOptimizationLevel: 'all'
+        });
+        fastBuf = null;
+        await probe(sess);
+        engineName = 'দ্রুত WASM (CPU)';
+      } catch (e) {
+        log('দ্রুত পথে চালু হলো না (' + (e && e.message ? e.message : e) +
+            ') — ধীর কিন্তু নিশ্চিত পথে যাচ্ছি। আবার ডাউনলোড লাগবে না, ' +
+            'তবে প্রতি বাক্যে বেশি সময় লাগতে পারে।');
+        sess = null;
+      }
+      if (!sess) {
+        const graph = await fetchCached('model.onnx', 'মডেল (graph)');
+        setPhase('মডেল চালু হচ্ছে (ধীর WASM)');
+        sess = await ort.InferenceSession.create(new Uint8Array(graph), {
+          executionProviders: ['wasm'],
+          externalData: [{path: 'model.onnx.data', data: new Uint8Array(dataBuf)}],
+          graphOptimizationLevel: 'all'
+        });
+        await probe(sess);
+        engineName = 'ধীর WASM (CPU, fallback)';
+      }
+      dataBuf = null;
+      engine = new Engine(sess, engineTokenizer, engineName);
+      setPhase('স্থির অংশ একবার পড়ছি');
+      const prefixMs = await engine.buildPrefix();
+      log('ইঞ্জিন: ' + engineName + ' · স্থির অংশ পড়া: ' + fmtS(prefixMs) +
+          ' (প্রতি বাক্যে আর লাগবে না)');
+      log('মোট চালু হতে: ' + fmtS(performance.now() - t0));
+      setReady('✅ মডেল তৈরি (' + engineName + ') — এখন বাক্য লিখলেই উত্তর আসবে, ' +
+               'আবার চালু হতে হবে না।');
+      $('freehint').textContent = 'মডেল তৈরি — নিজের বাক্য লিখে "বোঝাও" চাপো।';
+      return engine;
+    })();
+    try { return await loadPromise; }
+    catch (e) { loadPromise = null; throw e; }
+  }
+
+  async function runFree() {
+    const v = $('free').value.trim();
+    const el = $('freeresult');
+    if (!v) { el.textContent = 'আগে একটা বাক্য লেখো।'; return; }
+    if (busy) { el.textContent = 'একটা কাজ চলছে, শেষ হলে আবার চাপো।'; return; }
+    busy = true; stopFlag = false;
+    $('freebtn').disabled = true; $('stopbtn').style.display = 'block';
+    try {
+      if (!engine) el.textContent = 'মডেল তৈরি হচ্ছে, একটু অপেক্ষা করো — উপরে ধাপ দেখাচ্ছে…';
+      const eng = await loadOnce();
+      el.textContent = 'ভাবছি…';
+      const r = await eng.generate(v, (n, ms) => {
+        el.textContent = 'ভাবছি… ' + n + ' token · ' + fmtS(ms);
+      }, () => stopFlag);
+      el.innerHTML = '<div class="row"><span class="muted">' + fmtS(r.totalMs) +
+        ' · ' + r.outTokens + ' token · ' + eng.engineName +
+        (r.stopped ? ' · থামানো হয়েছে' : '') + '</span><div class="out"></div></div>';
+      el.querySelector('.out').textContent = r.text;
+    } catch (e) {
+      el.textContent = 'ভুল: ' + (e && e.message ? e.message : e) +
+        ' — পেজটা reload করে আবার দেখতে পারো, ডাউনলোড করা মডেল জমাই থাকবে।';
+      setReady('⚠️ মডেল চালু হয়নি — reload করে আবার চেষ্টা করো।');
+    }
+    busy = false;
+    $('freebtn').disabled = false; $('stopbtn').style.display = 'none';
+  }
+
+  async function runTest() {
+    if (busy) return;
+    busy = true; stopFlag = false;
+    $('start').disabled = true; $('cancelbtn').style.display = 'block';
+    try {
+      const eng = await loadOnce();
+      $('detail').style.display = 'block';
+      const rowsEl = $('rows'); rowsEl.innerHTML = '';
+      const totals = [];
+      for (let i = 0; i < SENTENCES.length; i++) {
+        if (stopFlag) { log('পরীক্ষা থামানো হলো (' + i + '/' + SENTENCES.length + ' বাক্য হয়েছে)'); break; }
+        setPhase('বাক্য ' + (i + 1) + '/' + SENTENCES.length + ' চলছে');
+        const r = await eng.generate(SENTENCES[i], (n, ms) => {
+          setPhase('বাক্য ' + (i + 1) + '/' + SENTENCES.length + ' — ' + n + ' token');
+        }, () => stopFlag);
+        totals.push(r.totalMs);
+        const div = document.createElement('div');
+        div.className = 'row';
+        div.innerHTML = '<b></b><br><span class="muted">মোট ' + fmtS(r.totalMs) +
+          ' (শুরুতে পড়া ' + fmtS(r.prefillMs) + ', উত্তর ' + r.outTokens + ' token, ' +
+          (r.outTokens / Math.max(r.totalMs - r.prefillMs, 1) * 1000).toFixed(1) +
+          ' token/সেকেন্ড)</span><div class="out"></div>';
+        div.querySelector('b').textContent = SENTENCES[i];
+        div.querySelector('.out').textContent = r.text;
+        rowsEl.appendChild(div);
+      }
+      if (totals.length === SENTENCES.length) {
+        const med = median(totals), worst = Math.max(...totals);
+        let cls, verdict;
+        if (med <= 2000) { cls = 'ok'; verdict = 'ভালো — মূল মুখ হিসেবে চলবে'; }
+        else if (med <= 4000) { cls = 'mid'; verdict = 'চলনসই — "ভাবছি…" দেখালে ব্যবহার করা যাবে'; }
+        else { cls = 'bad'; verdict = 'কঠিন — এত ধীর হলে মূল মুখ করা যাবে না'; }
+        const sum = $('summary');
+        sum.style.display = 'block';
+        sum.innerHTML = '<div class="big ' + cls + '">' + verdict + '</div>' +
+          '<p>ইঞ্জিন: <b>' + eng.engineName + '</b><br>' +
+          'মাঝামাঝি (median) সময় প্রতি বাক্যে: <b>' + fmtS(med) + '</b><br>' +
+          'সবচেয়ে ধীর বাক্য: ' + fmtS(worst) + '<br>' +
+          '<span class="muted">মাপকাঠি: ≤২ সেকেন্ড ভালো, ≤৪ সেকেন্ড চলনসই, তার বেশি কঠিন।</span></p>' +
+          '<p>এই কার্ডটার স্ক্রিনশট পাঠালেই হবে।</p>';
+        setReady('✅ পরীক্ষা শেষ (' + eng.engineName + ') — নিজের বাক্যও লিখতে পারো।');
+      } else {
+        setReady('পরীক্ষা থামানো হয়েছে — মডেল তৈরি আছে, নিজের বাক্য লিখতে পারো।');
+      }
+    } catch (e) {
+      log('ভুল হয়েছে: ' + (e && e.message ? e.message : e));
+      setReady('⚠️ ভুল হয়েছে — reload করে আবার চেষ্টা করো, ডাউনলোড জমাই থাকবে।');
+    }
+    busy = false;
+    $('start').disabled = false; $('cancelbtn').style.display = 'none';
+  }
+
+  $('freebtn').onclick = runFree;
+  $('free').addEventListener('keydown', e => { if (e.key === 'Enter') runFree(); });
+  $('start').onclick = runTest;
+  $('stopbtn').onclick = () => { stopFlag = true; };
+  $('cancelbtn').onclick = () => { stopFlag = true; };
+  /* পেজ খুললেই একবার চালু শুরু — বোতাম চাপলে আর নতুন করে শুরু হবে না। */
+  loadOnce().catch(e => {
+    log('মডেল চালু হয়নি: ' + (e && e.message ? e.message : e));
+    setReady('⚠️ মডেল চালু হয়নি — reload করে আবার চেষ্টা করো।');
+  });
+}
 </script>
 </body>
 </html>
